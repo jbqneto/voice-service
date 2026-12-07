@@ -1,0 +1,19 @@
+services:
+  voice-studio:
+    networks: [default, traefik-proxy]
+    labels:
+      traefik.enable: "true"
+      traefik.docker.network: "${TRAEFIK_NETWORK:-traefik-proxy}"
+      traefik.http.routers.voice-studio.rule: "Host(`${VOICE_DOMAIN:?Set VOICE_DOMAIN}`)"
+      traefik.http.routers.voice-studio.entrypoints: websecure
+      traefik.http.routers.voice-studio.tls.certresolver: letsencrypt
+      traefik.http.services.voice-studio.loadbalancer.server.port: "8080"
+      traefik.http.routers.voice-studio.middlewares: voice-buffer,voice-ratelimit
+      traefik.http.middlewares.voice-buffer.buffering.maxRequestBodyBytes: "9437184"
+      traefik.http.middlewares.voice-buffer.buffering.memRequestBodyBytes: "1048576"
+      traefik.http.middlewares.voice-ratelimit.ratelimit.average: "20"
+      traefik.http.middlewares.voice-ratelimit.ratelimit.burst: "30"
+networks:
+  traefik-proxy:
+    external: true
+    name: "${TRAEFIK_NETWORK:-traefik-proxy}"

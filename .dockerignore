@@ -1,5 +1,7 @@
-node_modules
-dist
-.git
 .env
-*.log
+.venv/
+data/
+__pycache__/
+.pytest_cache/
+*.wav
+*.safetensors
