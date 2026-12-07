@@ -1,0 +1,24 @@
+{
+  "name": "voice-service-ui",
+  "private": true,
+  "version": "0.3.0",
+  "type": "module",
+  "scripts": {
+    "dev": "vite --host 127.0.0.1",
+    "build": "tsc --noEmit && vite build",
+    "preview": "vite preview --host 127.0.0.1"
+  },
+  "dependencies": {
+    "react": "19.1.1",
+    "react-dom": "19.1.1",
+    "pocket-tts-js": "https://github.com/vlapky/pocket-tts-js/archive/7d7a27423b0845eb0425c81a8aa5ed3f3d973eef.tar.gz"
+  },
+  "devDependencies": {
+    "@types/react": "19.1.12",
+    "@types/react-dom": "19.1.9",
+    "typescript": "5.9.2",
+    "vite": "7.1.5",
+    "@vitejs/plugin-react": "5.0.2",
+    "@types/node": "22.15.3"
+  }
+}

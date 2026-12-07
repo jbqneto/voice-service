@@ -5,9 +5,8 @@ WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir torch --index-url https://download.pytorch.org/whl/cpu && pip install --no-cache-dir -r requirements.txt
 RUN useradd -u 10001 -m studio && mkdir /data /cache && chown studio:studio /data /cache
-COPY app.py .
-COPY static static
+COPY app app
 USER studio
 ENV DATA_DIR=/data
 EXPOSE 8080
-CMD ["uvicorn","app:app","--host","0.0.0.0","--port","8080","--workers","1","--no-proxy-headers"]
+CMD ["uvicorn","app.main:app","--host","0.0.0.0","--port","8080","--workers","1","--no-proxy-headers"]

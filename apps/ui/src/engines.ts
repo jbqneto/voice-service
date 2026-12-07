@@ -1,0 +1,6 @@
+import {request,type Speech} from './api';
+export interface SpeechEngine<T>{generate(input:T):Promise<Blob>}
+export class RemoteEngine implements SpeechEngine<Speech>{async generate(input:Speech){return (await request('/api/admin/speech','POST',input)).blob()}}
+export class PublicServerEngine implements SpeechEngine<{text:string;voice:string}>{async generate(input:{text:string;voice:string}){return (await request('/api/public/speech','POST',input)).blob()}}
+// The public engine has no voice cloning, no authenticated API calls, and no server fallback.
+export class BrowserEngine implements SpeechEngine<{text:string;voice:string;progress:(s:string)=>void}>{async generate(input:{text:string;voice:string;progress:(s:string)=>void}){const {PocketTTS,chunksToWavBlob}=await import('pocket-tts-js');const tts=new PocketTTS({language:'english_2026-04',quantized:true,voiceCloning:false,maxThreads:2});try{await tts.load(p=>input.progress(p.total?`${p.label}: ${Math.round((p.loaded??0)/p.total*100)}%`:'Carregando modelo…'));const voice=await tts.loadVoice(input.voice);const chunks:Float32Array[]=[];input.progress('Gerando no navegador…');await tts.generate(input.text,{voice,onChunk:(audio)=>chunks.push(new Float32Array(audio))});return chunksToWavBlob(chunks,tts.sampleRate)}finally{tts.destroy()}}}

@@ -1,135 +1,133 @@
-# Voice Studio — MVP 0.2
+# Voice Studio — v0.3.0 (monorepo)
 
-Self-hosted Pocket TTS studio for a CPU-only VPS. Public playground, private admin dashboard, voice cloning, OpenAI-style speech API and optional outgoing OmniRoute routing. Portuguese UI, English/Portuguese model selection. No GPU or database service required.
+Self-hosted speech studio for CPU-only VPS. Single administrator, private voice library, provider-based TTS routing, and an optional public playground. Backend migrated from v0.2; frontend replaced with React/TypeScript. This is a development candidate, not an audited production release.
 
-## What is implemented
-
-- `/`: public playground, built-in voice allowlist, WAV preview/download. Server inference disabled by default; admin can enable it. External link to a community browser inference demo (not embedded or audited).
-- `/admin`: username/password login, generation with local models or configured OmniRoute provider, WAV/MP3, speed adjustment, private voice library, microphone recording or upload, voice deletion, toggle public inference, API example.
-- Private `/v1/models`, `/v1/audio/voices`, `/v1/audio/speech`: Bearer authentication with an independent env-defined key. Admin browser login uses an HttpOnly opaque session cookie instead. No API key in frontend code.
-- Pocket TTS v4.0.1 Python library, CPU-only PyTorch, one local inference/clone at a time; model loaded lazily, one language retained in memory. Concurrent calls receive 429 instead of forming an unbounded queue. SQLite persists voice metadata, counters and public enable/disable state. Reference audio is temporary; voice state is stored as `.safetensors`, specific to language/model version.
-- Public limits: 250 chars/request, 5 requests/client/day, 40 global/day by default, one configured language, only built-in voices, no uploads, no private voices, no OmniRoute. Both successful and failed admitted requests count toward quota. Limits reset at UTC midnight. Proxy IP handling is fail-closed (see below). Public requests cannot reserve priority over an already running job; keep demo disabled for important production workloads.
-- 2 vCPU and 3 GB RAM container caps are initial operational limits, not measured requirements. The system may need adjustment based on actual model performance and concurrent VPS workloads.
-
-## 1. Deploy privately first
-
-Clone the `voice-service` repository on your VPS, or extract the ZIP and upload the directory via SCP (replace user/IP; use a non-root account with Docker permissions when practical):
+## Quick local smoke test (Ubuntu, Docker Compose v2)
 
 ```bash
-ssh USER@VPS_IP
-git clone https://github.com/jbqneto/voice-service.git
-cd voice-service
-cp .env.example .env
-chmod 600 .env
+bash scripts/init-local.sh
+# Open .env locally to see username and generated password. Keep the two secrets private.
+nano .env
+docker compose up --build -d
+docker compose ps
+docker compose logs -f api ui
 ```
 
-Generate **two different** secrets with `openssl rand -hex 32` (run twice), and fill `ADMIN_USERNAME`, `ADMIN_PASSWORD` and `ADMIN_API_KEY` in `.env`. Never commit `.env`. For cloning, accept the Hugging Face conditions for https://huggingface.co/kyutai/pocket-tts and supply a read token with access in `HF_TOKEN`. Check all model and individual voice terms before public or commercial use. Public preset voices have CC0/CC-BY attribution requirements depending on source; see https://huggingface.co/kyutai/tts-voices (Portuguese reference comes from Common Voice per upstream README; verify its specific terms before public use). The public UI links to the voice catalog; for reuse add any required attribution to the produced content.
+Open http://localhost:8085/admin and sign in with `ADMIN_USERNAME` and `ADMIN_PASSWORD`. The script sets `SECURE_COOKIE=false` only for local HTTP; change to `true` before exposing over HTTPS. Existing `.env` is not overwritten. Test health with `curl -fsS http://127.0.0.1:8085/health`. Health means FastAPI is running, not that weights or cloning are ready. The first generation downloads weights. Select Studio → local → pocket-tts-en → alba or george. Play/download WAV; test Portuguese (`pocket-tts-pt`, `rafael`), MP3, and dashboard. Models and data live in Docker volumes. Run `docker stats` to inspect real resource consumption. If necessary adjust the CPU/RAM limits in Compose; the initial values are suggestions, not measured requirements. `docker compose down` stops the app without deleting volumes.
 
-For an SSH-only test over plain HTTP, set `SECURE_COOKIE=false` in `.env` temporarily. Keep `PUBLIC_ENABLED=false` initially.
+### Development without Docker (optional)
+
+Use Python 3.12, FFmpeg and Node 22.12+ on Ubuntu. Run `bash scripts/init-local.sh` from the root, install `ffmpeg libsndfile1`, then:
 
 ```bash
-docker compose up -d --build
-docker compose logs -f voice-studio
-curl http://127.0.0.1:8085/health
+cd apps/api
+python3.12 -m venv .venv
+source .venv/bin/activate
+pip install torch --index-url https://download.pytorch.org/whl/cpu
+pip install -r requirements.txt
+set -a; source ../../.env; set +a
+uvicorn app.main:app --host 127.0.0.1 --port 8080 --no-proxy-headers
 ```
 
-From your local machine in another shell:
+In another terminal, from root:
 
 ```bash
-ssh -N -L 8085:127.0.0.1:8085 USER@VPS_IP
+cd apps/ui
+npm install
+npm run build
+npm run dev
 ```
 
-Open http://localhost:8085/admin. First generation downloads model weights; first clone requires approved weights. Check `docker stats` and test both languages and recording. A health status of `ok` means the web app is up, not that weights or cloning permissions have been validated.
+Open http://localhost:5173/admin. Vite proxies `/api`, `/v1`, and `/health` to port 8080. Docker and the native development setup are alternatives; do not run both concurrently if they conflict. The package lock should be generated by npm on the first successful install and committed. The UI package includes a commit-pinned tarball of the experimental community browser library; internet access to GitHub and npm is required for build. Native model downloads require internet access to Hugging Face.
 
-## 2. Deploy via existing Traefik (Hostinger Docker Manager)
+## Architecture
 
-Create an A record for your chosen subdomain pointing to your VPS. Example: `voice.thedevlab.site` (suggestion, not a configured DNS record). In `.env`, set `VOICE_DOMAIN` accordingly and restore `SECURE_COOKIE=true` before exposing publicly.
-
-Verify the actual network and Traefik resolver/entrypoint:
-
-```bash
-docker network ls
-docker ps --format '{{.Names}}' | grep -i traefik
+```
+apps/ui/                     React + TypeScript + Vite; static Nginx server
+  src/api.ts                 same-origin HTTP client
+  src/engines.ts             frontend SpeechEngine strategies
+  src/main.tsx               public/admin pages (componentized in one module for now)
+apps/api/
+  app/main.py                FastAPI entrypoint
+  app/config.py              env-defined server configuration
+  app/controllers/           auth, public, admin, OpenAI-style compatibility routes
+  app/security/              session, Bearer, quotas, CSRF, body size middleware
+  app/providers/             TtsProvider strategy, registry, Pocket and OmniRoute
+  app/services/              synthesis orchestration and metrics
+  app/repositories/          SQLite storage and settings
+  app/schemas.py             typed request schemas
+  tests/                     regression tests
+compose.yaml                 two services, loopback-only UI port
+compose.traefik.yaml         optional HTTPS overlay for existing Traefik
 ```
 
-The Hostinger template uses `traefik-proxy`, `websecure`, `letsencrypt`; change the overlay if your installation differs. Deploy:
+The UI is served by Nginx; same-origin requests to `/api/*`, `/v1/*`, `/health` are proxied on the private Docker network to `api:8080`. The API has no published host port in Compose. Traefik is optional and only forwards external traffic to the UI/Nginx gateway. Frontend and API are separate applications in one repository. No database server, Redis, or extra model service required. The UI uses custom CSS rather than adding a component framework at this stage.
+
+## Authentication / API
+
+Only one admin. `ADMIN_USERNAME`, `ADMIN_PASSWORD` (12+ chars), `ADMIN_API_KEY` (32+ chars, distinct from password) are configured on the backend, not exposed to React. Admin UI uses an opaque HttpOnly SameSite=Strict cookie, eight-hour expiry, server-side revocation, and `X-Studio-Request: 1` for mutating calls. External private API uses Bearer key. `/api/admin/*` also accepts the key; `/v1/*` and `/api/private/*` require it. No user registration, multi-key issuance or billing. Only public config and optional narrowly scoped demo/event endpoints are anonymous. If public server inference is enabled, it is necessarily callable directly; leave it off for exclusive admin server inference.
 
 ```bash
-docker compose -f compose.yaml -f compose.traefik.yaml up -d --build
-```
-
-Open `https://YOUR_DOMAIN/admin`. The only exposed public entrypoint is Traefik; port 8085 binds to loopback. HTTPS is required for browser microphone access (localhost is an exception). Verify HTTP-to-HTTPS redirects in your Traefik configuration; the overlay only creates a TLS router. Keep admin credentials long and random, consider restricting `/admin` and `/api/admin` to VPN or trusted IPs. Docker labels include body-size and request-rate limits.
-
-Hostinger's Docker Manager can deploy a Git repository/Compose URL, but a build context with Dockerfile and static assets must be present. This ZIP is intentionally not published to GitHub. The terminal deployment works without a repository; to manage it from hPanel, use a dedicated Git repository or an available local project import option. Do not paste only the Compose YAML if the manager cannot access the build context. Do not commit credentials.
-
-### Proxy client quota
-
-`TRUSTED_PROXY_IPS` defaults empty; requests behind Traefik then share one client quota (safe but restrictive). To distinguish visitors, inspect the proxy's actual container IP on its network and set that single address (or a strictly trusted dedicated proxy CIDR) in `.env`:
-
-```bash
-docker network inspect traefik-proxy
-```
-
-The app ignores forwarded headers unless the direct peer matches this configuration and uses the rightmost untrusted valid address. Ensure Traefik does not trust arbitrary client-forwarded headers; do not trust a network containing untrusted containers. Recheck if the proxy IP changes. Quotas are not proof of identity; distributed abuse still needs edge protection (e.g. CAPTCHA or WAF). The hard daily global cap applies regardless of IP. Enable public generation only after review and monitor resource usage.
-
-## 3. Connect OmniRoute to Voice Studio (incoming routing)
-
-In OmniRoute create a **custom OpenAI-compatible provider**, with API type `audio-speech`, prefix `voice-studio` (if available), and base URL `https://YOUR_DOMAIN/v1`. Use `ADMIN_API_KEY` as the upstream provider's credential. Register local models `pocket-tts-en` and `pocket-tts-pt`. Recent OmniRoute releases support this provider type; installed version and model registration UI need verification. Restrict the provider/models to your own OmniRoute API keys; otherwise any other authorized router user might access your private voices. If custom nodes do not support audio-speech in your version, update or use the direct endpoint instead. Never configure a public route to the private provider.
-
-```bash
-curl --fail https://YOUR_DOMAIN/v1/audio/speech \
+# From the project root (local test):
+set -a; source .env; set +a
+curl --fail http://localhost:8085/v1/audio/speech \
   -H "Authorization: Bearer $ADMIN_API_KEY" \
   -H 'Content-Type: application/json' \
   -d '{"model":"pocket-tts-pt","input":"Olá, mundo!","voice":"rafael","response_format":"wav"}' \
-  --output speech.wav
+  --output teste.wav
+ffplay -autoexit teste.wav
 ```
 
-For a cloned voice, use its UUID from the private library or `GET /v1/audio/voices`, with the model matching its language. Available formats: wav/mp3. Speed 0.5–2 is implemented locally using FFmpeg; text cap is 4000 chars. Response is buffered binary, not streaming or a fully compliant OpenAI service. For lengthy scripts, split paragraphs and concatenate WAV/PCM in the client; do not concatenate WAV headers directly. The synchronous route is not ideal for hour-long narration; persistent job queue and async generation are future work.
+API: `GET /v1/models`, `GET /v1/audio/voices`, `POST /v1/audio/speech` (WAV/MP3, 4000 chars, speed 0.5–2), `POST /api/private/omniroute/speech`, `GET /api/admin/openapi.json`. The local API is OpenAI-style, not full compliance (buffered response, no streaming). Long video scripts should be split and audio concatenated correctly, not by joining WAV headers. Persistent jobs are future work.
 
-After provider setup, test the OmniRoute `/v1/audio/speech` endpoint with its own API key and a model ID like `voice-studio/pocket-tts-pt` (confirm prefix and registered model in your instance). This has not been tested against your installed version.
+## Private cloning
 
-## 4. Voice Studio → OmniRoute (outgoing routing)
+Accept model terms at https://huggingface.co/kyutai/pocket-tts; set `HF_TOKEN` to a read token with access to authorized cloning weights. Recreate API with `docker compose up -d --force-recreate api`. Admin → Voices → record or upload 3–30 seconds (max 8 MB), own/authorized voice only, select matching language. Store `.safetensors` on private data volume; temporary audio is removed in normal processing. Preview, rename or delete clones; select clone by name/UUID in Studio or API. Voice state is specific to its language/model version. Limit 30 clones. Never publish private voice files or SQLite data; volume is not encrypted by the app. Backups must be protected. Cloning and actual model compatibility remain untested here.
 
-To use a TTS provider already configured in OmniRoute, set in `.env`:
+## OmniRoute (admin only)
 
-```env
-OMNIROUTE_BASE_URL=https://YOUR_OMNIROUTE_DOMAIN/v1
-OMNIROUTE_API_KEY=YOUR_ROUTER_KEY
-OMNIROUTE_MODELS=provider/your-tts-model
-OMNIROUTE_VOICES=alloy
-```
+Outgoing: configure `OMNIROUTE_BASE_URL` ending `/v1`, `OMNIROUTE_API_KEY`, edit `apps/api/app/catalog.json` and rebuild API. Studio → OmniRoute. It routes through the provider strategy; private endpoint also available. Keys remain env-only. No automatic fallback or public paid routes. Do not configure a routing loop back to this app. Restrict key to intended models.
 
-Use your actual model and supported voice names; comma-separated allowlists are accepted. Restart the service with `docker compose ... up -d` using the same Compose files. Admin Studio will offer OmniRoute. For automation, `/api/private/omniroute/speech` accepts the same JSON as `/v1/audio/speech` and the private Bearer key. Outgoing requests are never accessible from public playground; texts sent to an external upstream are governed by its privacy terms. Restrict the OmniRoute key to intended models, and **never point outgoing routing at the same Voice Studio provider** (routing loop). No automatic fallback to paid providers. The app rejects mismatched requested WAV/MP3 output; providers may support only some formats or speed options.
+Incoming: if your OmniRoute version supports generic OpenAI-compatible provider type `audio-speech`, point base URL to `https://YOUR_DOMAIN/v1`, upstream key to `ADMIN_API_KEY`, model IDs `pocket-tts-en`, `pocket-tts-pt`. Use an admin-only OmniRoute key/route. Actual installed OmniRoute version, field support and format compatibility require integration testing. No actual cost accounting yet.
 
-## 5. Privacy and maintenance
+## Dashboard / public controls
 
-Voice profiles are private by design; do not publish model state files, backups or database. Volume data is not encrypted at application level. Protect VPS access and backup volumes, remove backups when deleting a voice if necessary. Raw voice recordings are processed in temporary files and not retained intentionally; deletion is not forensic erasure. No public cloning or uploads. The community browser demo is external and not part of this deployment: evaluate its network behavior, model licensing and consent safeguards before adding a first-party public cloning UI. Public terms and applicable privacy law (including GDPR where relevant) must be reviewed before launch. The app is a single-instance MVP, not security-audited or HA. Session tokens expire after 8 hours and are stored only as keyed hashes in SQLite. Logout revokes the token server-side; rotating any of the three admin credentials invalidates existing sessions. Rotate secrets by editing `.env` and recreating containers. Protect the admin with VPN/Traefik auth if appropriate.
+Dashboard: aggregated last-seven-day metrics (generation successes/failures, clones, opted-in page views and download events, provider and latency breakdown); refresh every 15s. Linux cgroup v2 memory use and cap, CPU quota, process CPU seconds and peak RSS. These are container/process metrics, not whole-host or instantaneous CPU percentages. Retention of aggregate metrics is 90 days on event writes. No request text, reference audio or generated audio is stored by metrics. Anonymously reported browser events are untrusted estimates, not unique visitors or billing records. Telemetry disabled by default; enabling it permits opt-in reporting in public UI. Event allowlist, strict payload and per-client/global quotas restrict abuse. Server logs/proxies can still contain IP addresses; review retention and privacy terms before launch.
 
-## Tests
+Public Settings:
+- Browser engine (experimental): enable only for testing. Uses commit-pinned `vlapky/pocket-tts-js` ONNX worker with English INT8 presets. Downloads runtime/models from jsDelivr/Hugging Face, generates locally, exports WAV; no server synthesis fallback, no cloning. Browser assets are cached by library. Runtime is community software, not audited or end-to-end tested here. Review upstream licenses/voice attribution, verify CDN dependencies, and isolate/self-host the public runtime before promotion to production; third-party executable dependencies share an origin with admin today. Keep disabled until reviewed. Maintenance mode hides the demo on new page loads but cannot revoke models already downloaded by a visitor.
+- Optional public server inference: OFF by default; 250 chars/request, 5/client/day, 40/global/day, preset voices only, no uploads or remote routing. Local engine has concurrency one, returns 429 when busy. Public quotas use UTC days. Public jobs can temporarily block admin; leave it disabled when production tasks need priority.
+- Public telemetry: OFF by default. Consent checkbox. Data may be spoofed. No persistent visitor identifiers in metrics. Quotas use keyed peer hash and are not identity assurance. No public voice cloning; revisit only with consent, licensing, abuse and privacy safeguards.
+
+## Production deployment (after local tests)
+
+Set `SECURE_COOKIE=true`, random unique credentials, `VOICE_DOMAIN` to DNS A record, actual `TRAEFIK_NETWORK`, confirm existing HTTPS entrypoint and resolver; adjust overlay if different. Keep public settings off initially. Use `docker compose -f compose.yaml -f compose.traefik.yaml up -d --build`. Only UI connects to external Traefik network. Inspect actual IPs of Nginx and Traefik before configuring `TRUSTED_PROXY_IPS`; default empty safely treats proxied visitors as one quota client. Trust only verified proxy peers (not arbitrary container ranges) and ensure Traefik strips untrusted forwarded headers. Restrict administrative access via VPN or trusted IPs when practical. HTTPS required for remote mic recording. Do not expose port 8085 publicly. Monitor logs and resources.
+
+## Tests and verification
+
+Backend tests with mocked synthesis and mock HTTP upstream (no actual model downloads):
 
 ```bash
-pip install fastapi httpx pytest python-multipart
-pytest -q
-node --check static/admin.js
-node --check static/public.js
+cd apps/api
+python -m pip install fastapi httpx pytest python-multipart
+python -m pytest -q
 ```
 
-Tests exercise HTTP auth, public quotas, private voice isolation, CSRF, size limit, engine busy response and forwarded header spoofing using mocked inference. They do not download models. Docker image build, real synthesis/cloning, microphone recording on the actual browser and end-to-end OmniRoute integration require a deployment smoke test. Keep public server inference disabled until that passes.
+14 tests passed during preparation: authentication, CSRF, session revocation, API key, quotas, upload limits, voice isolation/rename, telemetry controls, metrics, and mock OmniRoute routing. Python compilation, YAML parsing and TypeScript syntax transpilation checked. npm dependencies could not be installed in the preparation environment (DNS/network restrictions); React typecheck, Vite build, actual Docker build, real synthesis and cloning, browser runtime, and installed OmniRoute integration remain to be verified locally. No node_modules, weights, credentials or generated audio included. This is not a security audit. Future improvements include durable jobs, per-provider circuit breaker/timeouts (local model execution still has no hard deadline), audit event logs, full resource metrics and provider costs, better frontend modularity, browser engine isolation, and launch/legal checks.
 
 ## Research references
 
-- https://github.com/kyutai-labs/pocket-tts (MIT code; model and voice terms separate)
-- https://github.com/kyutai-labs/pocket-tts/releases/tag/v4.0.1
+- https://github.com/kyutai-labs/pocket-tts (Python 4.0.1, official engine)
+- https://github.com/vlapky/pocket-tts-js/tree/7d7a27423b0845eb0425c81a8aa5ed3f3d973eef (experimental browser adapter)
 - https://github.com/AnnettHolta/Pocket-TTS-WebUI
 - https://github.com/nickyg666/hermes-pocket-tts-panel
-- https://github.com/KevinAHM/pocket-tts-onnx-export
-- https://github.com/HijackHornet/tts_webui_extension.pocket_tts
-- https://github.com/dpm63/pocket-tts-timestamped
-- https://github.com/cheaper-inference/OmniRoute/blob/release/v3.8.56/docs/reference/OPENAI_COMPATIBILITY.md
-- https://www.hostinger.com/support/connecting-multiple-docker-compose-projects-using-traefik-in-hostinger-docker-manager/
+- https://huggingface.co/kyutai/tts-voices (check per-voice license and attribution)
+- https://github.com/cheaper-inference/OmniRoute
 
-Original MVP code, not a fork of those projects. No model weights or third-party source code are bundled.
+## Versioned provider catalog (v0.3.1)
 
-### Single-admin authentication
+Credentials, tokens and operational limits remain in `.env`. Remove obsolete `OMNIROUTE_MODELS` and `OMNIROUTE_VOICES` lines; they are ignored. `apps/api/app/catalog.json` is committed to Git. `local` declares supported Pocket TTS IDs and built-in presets (one model per existing supported language); `omniroute` lists model IDs, `enabled`, model-specific `voices`, `formats` and `speed_control`. Disabled remote models are not exposed or accepted. Private cloned voices remain in SQLite and the voice volume. The experimental browser runtime has its own independent model/preset support.
 
-Set `ADMIN_USERNAME` (non-empty), `ADMIN_PASSWORD` (at least 12 characters, prefer random 32+), and `ADMIN_API_KEY` (at least 32 characters, distinct from password). Login at `/admin` uses username and password. UI requests use an HttpOnly, SameSite=Strict, Secure session cookie and a CSRF header. Private `/api/admin/*` endpoints accept the same session or a Bearer `ADMIN_API_KEY`; `/v1/*` and `/api/private/*` require the Bearer key, even when logged into the UI. Logout revokes the session. No signup, public API keys, or key management. Optional outgoing `OMNIROUTE_API_KEY` and `HF_TOKEN` are upstream credentials, not admin keys. The public UI uses a narrowly scoped anonymous endpoint, disabled by default; enabling it permits direct anonymous calls subject to the same quotas.
+The LFM3 Audio entry has the 39 voices reported by the user's Ollama. `ollama/lfm3-audio:latest` is a candidate OmniRoute route ID; replace it with the exact ID configured in your router. WAV and speed 1.0 only are conservative settings for this route. No external API key or URL belongs in this JSON. The catalog is validated and loaded on API startup. Invalid JSON or invalid schema fails startup instead of silently enabling an incorrect provider.
+
+After editing, run `docker compose up -d --build api` and reload the UI; when applying this version over v0.3, rebuild both services once (`docker compose up -d --build`). The API image includes the catalog, so restart alone does not read edited host files. Test with `python -m json.tool apps/api/app/catalog.json > /dev/null` from the root, and `cd apps/api && python -m pytest -q`.

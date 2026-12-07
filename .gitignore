@@ -5,3 +5,9 @@ __pycache__/
 .pytest_cache/
 *.wav
 *.safetensors
+
+node_modules/
+dist/
+*.mp3
+.env.*
+!.env.example

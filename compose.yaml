@@ -1,24 +1,31 @@
 services:
-  voice-studio:
-    build: .
+  api:
+    build: ./apps/api
     restart: unless-stopped
     env_file: .env
     cpus: 2.0
     mem_limit: 3g
     pids_limit: 128
-    security_opt:
-      - no-new-privileges:true
+    security_opt: [no-new-privileges:true]
     cap_drop: [ALL]
     volumes:
       - studio-data:/data
       - model-cache:/cache
-    ports:
-      - "127.0.0.1:8085:8080"
     healthcheck:
       test: [CMD, python, -c, "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8080/health',timeout=3)"]
       interval: 30s
       timeout: 5s
       retries: 3
+  ui:
+    build: ./apps/ui
+    restart: unless-stopped
+    depends_on:
+      api:
+        condition: service_healthy
+    ports:
+      - "127.0.0.1:8085:80"
+    cpus: 0.5
+    mem_limit: 128m
 volumes:
   studio-data:
   model-cache:

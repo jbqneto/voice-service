@@ -1,5 +1,5 @@
 services:
-  voice-studio:
+  ui:
     networks: [default, traefik-proxy]
     labels:
       traefik.enable: "true"
@@ -7,7 +7,7 @@ services:
       traefik.http.routers.voice-studio.rule: "Host(`${VOICE_DOMAIN:?Set VOICE_DOMAIN}`)"
       traefik.http.routers.voice-studio.entrypoints: websecure
       traefik.http.routers.voice-studio.tls.certresolver: letsencrypt
-      traefik.http.services.voice-studio.loadbalancer.server.port: "8080"
+      traefik.http.services.voice-studio.loadbalancer.server.port: "80"
       traefik.http.routers.voice-studio.middlewares: voice-buffer,voice-ratelimit
       traefik.http.middlewares.voice-buffer.buffering.maxRequestBodyBytes: "9437184"
       traefik.http.middlewares.voice-buffer.buffering.memRequestBodyBytes: "1048576"

@@ -1,0 +1,73 @@
+{
+  "local": [
+    {
+      "id": "pocket-tts-en",
+      "language": "english",
+      "voices": [
+        "marius",
+        "javert",
+        "george",
+        "anna",
+        "alba"
+      ]
+    },
+    {
+      "id": "pocket-tts-pt",
+      "language": "portuguese",
+      "voices": [
+        "rafael"
+      ]
+    }
+  ],
+  "omniroute": [
+    {
+      "id": "ollama/lfm3-audio:latest",
+      "enabled": true,
+      "voices": [
+        "default",
+        "female-portuguese",
+        "male-portuguese",
+        "female-american-english",
+        "male-american-english",
+        "female-british-english",
+        "male-british-english",
+        "female-arabic",
+        "male-arabic",
+        "female-chinese",
+        "male-chinese",
+        "female-danish",
+        "male-danish",
+        "female-dutch",
+        "male-dutch",
+        "female-finnish",
+        "male-finnish",
+        "female-french",
+        "male-french",
+        "female-german",
+        "male-german",
+        "female-greek",
+        "male-greek",
+        "female-hebrew",
+        "male-hebrew",
+        "female-italian",
+        "male-italian",
+        "female-japanese",
+        "male-japanese",
+        "female-korean",
+        "male-korean",
+        "female-polish",
+        "male-polish",
+        "female-spanish",
+        "male-spanish",
+        "female-swedish",
+        "male-swedish",
+        "female-turkish",
+        "male-turkish"
+      ],
+      "formats": [
+        "wav"
+      ],
+      "speed_control": false
+    }
+  ]
+}

@@ -1,0 +1,10 @@
+export type Voice={id:string;name:string;language:string;private:boolean};
+export type RemoteModel={id:string;enabled:boolean;voices:string[];formats:('wav'|'mp3')[];speed_control:boolean};
+export type Config={voices:Voice[];public_enabled:boolean;browser_enabled:boolean;telemetry_enabled:boolean;maintenance:boolean;omniroute:boolean;local_models:{id:string;language:string}[];omniroute_models:RemoteModel[];max_chars:number;public_daily_limit:number;public_client_limit:number;capabilities:Record<string,{synthesis:boolean;voice_cloning:boolean;formats:string[];languages:string[];speed_control:boolean|null;streaming:boolean}>};
+export type PublicConfig={enabled:boolean;browser_enabled:boolean;telemetry_enabled:boolean;max_chars:number;language:string;voices:string[];per_day:number};
+export type Metrics={days:number;events:{day:string;scope:string;provider:string;event:string;n:number;total_ms:number}[];resources:{memory_bytes:number|null;memory_limit_bytes:number|null;cpu_limit:number|null;process_cpu_seconds:number;process_peak_rss_bytes:number};local_busy:boolean};
+export type Speech={provider:'local'|'omniroute';model:string;voice:string;input:string;response_format:'wav'|'mp3';speed:number};
+export class ApiError extends Error{constructor(public status:number,message:string){super(message)}}
+export async function request(path:string,method='GET',body?:unknown):Promise<Response>{const h:Record<string,string>={'X-Studio-Request':'1'};if(body!==undefined&&!(body instanceof FormData))h['Content-Type']='application/json';const r=await fetch(path,{method,headers:h,credentials:'same-origin',body:body===undefined?undefined:body instanceof FormData?body:JSON.stringify(body)});if(!r.ok){const e=await r.json().catch(()=>({}));throw new ApiError(r.status,typeof e.detail==='string'?e.detail:`HTTP ${r.status}`)}return r}
+export async function json<T>(path:string,method='GET',body?:unknown):Promise<T>{return (await request(path,method,body)).json()}
+export function message(e:unknown){return e instanceof Error?e.message:String(e)}
